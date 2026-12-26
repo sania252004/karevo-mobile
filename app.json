@@ -1,0 +1,27 @@
+{
+  "expo": {
+    "name": "KAREVO Garage",
+    "slug": "karevo-mobile",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "dark",
+    "backgroundColor": "#011631",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "ae.karevo.mobile"
+    },
+    "android": {
+      "package": "ae.karevo.mobile",
+      "adaptiveIcon": {
+        "backgroundColor": "#011631"
+      }
+    },
+    "web": {
+      "bundler": "metro"
+    },
+    "plugins": [
+      "expo-asset",
+      "expo-font"
+    ]
+  }
+}

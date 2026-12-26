@@ -1,0 +1,230 @@
+import { Platform } from "react-native";
+
+import type {
+  AdditionalWorkInput,
+  BookingStatus,
+  ChatMessage,
+  DayHours,
+  Emirate,
+  GarageBooking,
+  GarageEnquiryRequest,
+  GarageLoginResponse,
+  GarageProfile,
+  GarageRequest,
+  HoursResponse,
+  QuoteSubmission,
+  ServiceCategory,
+  SitePage,
+  SlaSummary,
+  StaffProfile,
+  StaffTokenResponse,
+  TeamMember,
+  TeamMemberInput,
+  TeamWithPassword,
+} from "../types/api";
+
+export const DEFAULT_API_BASE =
+  Platform.OS === "web" ? "http://localhost:8090" : "http://192.168.1.3:8090";
+
+export function normalizeBaseUrl(raw: string): string {
+  return (raw || DEFAULT_API_BASE).trim().replace(/\/+$/, "");
+}
+
+/** Rewrites backend/localhost media URLs to point at the app's configured proxy host. */
+export function resolveMediaUrl(url: string | null | undefined, baseUrl: string): string {
+  if (!url || typeof url !== "string") return "";
+  const match = /\/api\/v1\/media\/[^?#]+/.exec(url);
+  if (match) return `${normalizeBaseUrl(baseUrl)}${match[0]}`;
+  if (url.startsWith("/")) return `${normalizeBaseUrl(baseUrl)}${url}`;
+  return url;
+}
+
+export type ApiError = Error & {
+  status?: number;
+  errors?: Record<string, string>;
+  retryAfter?: string | null;
+};
+
+async function requestJson<T>(
+  baseUrl: string,
+  path: string,
+  init?: RequestInit,
+  token?: string | null,
+): Promise<T> {
+  const url = `${normalizeBaseUrl(baseUrl)}${path}`;
+  const res = await fetch(url, {
+    ...init,
+    headers: {
+      Accept: "application/json",
+      ...(init?.body ? { "Content-Type": "application/json" } : {}),
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(init?.headers || {}),
+    },
+  });
+
+  if (!res.ok) {
+    let payload: { detail?: string; message?: string; errors?: Record<string, string> } = {};
+    try {
+      payload = await res.json();
+    } catch {
+      // Non-JSON error response
+    }
+    const err = new Error(
+      payload.detail || payload.message || `Request failed (${res.status})`,
+    ) as ApiError;
+    err.status = res.status;
+    err.errors = payload.errors;
+    err.retryAfter = res.headers.get("retry-after");
+    throw err;
+  }
+
+  if (res.status === 204) return undefined as T;
+  const text = await res.text();
+  if (!text) return undefined as T;
+  const json = JSON.parse(text);
+  return (json && typeof json === "object" && "data" in json ? json.data : json) as T;
+}
+
+export const api = {
+  // Public catalog / onboarding
+  getHome: (baseUrl: string) => requestJson<SitePage>(baseUrl, "/api/v1/home"),
+  getServices: (baseUrl: string) => requestJson<ServiceCategory[]>(baseUrl, "/api/v1/service-categories"),
+  getEmirates: (baseUrl: string) => requestJson<Emirate[]>(baseUrl, "/api/v1/emirates"),
+  submitGarageEnquiry: (baseUrl: string, body: GarageEnquiryRequest) =>
+    requestJson<unknown>(baseUrl, "/api/v1/garage-enquiries", { method: "POST", body: JSON.stringify(body) }),
+
+  // Garage staff authentication (via auth-proxy, strictly GARAGE portal)
+  garageLogin: (baseUrl: string, email: string, password: string, expectedRole?: string) =>
+    requestJson<GarageLoginResponse>(baseUrl, "/api/mobile/garage/auth/login", {
+      method: "POST",
+      body: JSON.stringify({ email, password, expectedRole }),
+    }),
+  verifyOwnerOtp: (baseUrl: string, challengeId: string, code: string) =>
+    requestJson<StaffTokenResponse>(baseUrl, "/api/mobile/garage/auth/otp/verify", {
+      method: "POST",
+      body: JSON.stringify({ challengeId, code }),
+    }),
+  resendOwnerOtp: (baseUrl: string, challengeId: string) =>
+    requestJson<{ sent: boolean; destination: string; resendCooldownSeconds: number }>(
+      baseUrl,
+      "/api/mobile/garage/auth/otp/resend",
+      { method: "POST", body: JSON.stringify({ challengeId }) },
+    ),
+  cancelOwnerOtp: (baseUrl: string, challengeId: string) =>
+    requestJson<void>(baseUrl, "/api/mobile/garage/auth/otp/cancel", {
+      method: "POST",
+      body: JSON.stringify({ challengeId }),
+    }),
+  garageLogout: (baseUrl: string, token: string) =>
+    requestJson<void>(baseUrl, "/api/mobile/garage/auth/logout", { method: "POST" }, token),
+  getStaffMe: (baseUrl: string, token: string) =>
+    requestJson<StaffProfile>(baseUrl, "/api/v1/staff/me", undefined, token),
+  changePassword: (baseUrl: string, token: string, currentPassword: string, newPassword: string) =>
+    requestJson<void>(
+      baseUrl,
+      "/api/v1/staff/me/password",
+      { method: "POST", body: JSON.stringify({ currentPassword, newPassword }) },
+      token,
+    ),
+
+  // Garage Hub
+  getMyGarage: (baseUrl: string, token: string) =>
+    requestJson<GarageProfile>(baseUrl, "/api/v1/garage/me", undefined, token),
+  getHours: (baseUrl: string, token: string) =>
+    requestJson<HoursResponse>(baseUrl, "/api/v1/garage/hours", undefined, token),
+  saveHours: (baseUrl: string, token: string, days: DayHours[]) =>
+    requestJson<HoursResponse>(
+      baseUrl,
+      "/api/v1/garage/hours",
+      { method: "PUT", body: JSON.stringify({ days }) },
+      token,
+    ),
+  getSlaSummary: (baseUrl: string, token: string) =>
+    requestJson<SlaSummary>(baseUrl, "/api/v1/garage/sla/summary", undefined, token),
+
+  // Quote requests (owner/manager only)
+  getRequests: (baseUrl: string, token: string) =>
+    requestJson<GarageRequest[]>(baseUrl, "/api/v1/garage/requests", undefined, token),
+  sendQuote: (baseUrl: string, token: string, requestId: string, body: QuoteSubmission) =>
+    requestJson<GarageRequest>(
+      baseUrl,
+      `/api/v1/garage/requests/${encodeURIComponent(requestId)}/quotes`,
+      { method: "POST", body: JSON.stringify(body) },
+      token,
+    ),
+
+  // Bookings & chat
+  getBookings: (baseUrl: string, token: string, status?: BookingStatus) => {
+    const qs = status ? `?status=${encodeURIComponent(status)}` : "";
+    return requestJson<GarageBooking[]>(baseUrl, `/api/v1/garage/bookings${qs}`, undefined, token);
+  },
+  getBooking: (baseUrl: string, token: string, bookingId: string) =>
+    requestJson<GarageBooking>(baseUrl, `/api/v1/garage/bookings/${encodeURIComponent(bookingId)}`, undefined, token),
+  acceptBooking: (baseUrl: string, token: string, bookingId: string) =>
+    requestJson<GarageBooking>(
+      baseUrl,
+      `/api/v1/garage/bookings/${encodeURIComponent(bookingId)}/accept`,
+      { method: "POST", body: "{}" },
+      token,
+    ),
+  advanceBooking: (baseUrl: string, token: string, bookingId: string, note?: string) =>
+    requestJson<GarageBooking>(
+      baseUrl,
+      `/api/v1/garage/bookings/${encodeURIComponent(bookingId)}/advance`,
+      { method: "POST", body: JSON.stringify(note?.trim() ? { note: note.trim() } : {}) },
+      token,
+    ),
+  assignMechanic: (baseUrl: string, token: string, bookingId: string, mechanicId: string | null) =>
+    requestJson<GarageBooking>(
+      baseUrl,
+      `/api/v1/garage/bookings/${encodeURIComponent(bookingId)}/assign`,
+      { method: "POST", body: JSON.stringify({ mechanicId }) },
+      token,
+    ),
+  proposeAdditionalWork: (baseUrl: string, token: string, bookingId: string, body: AdditionalWorkInput) =>
+    requestJson<unknown>(
+      baseUrl,
+      `/api/v1/garage/bookings/${encodeURIComponent(bookingId)}/additional-work`,
+      { method: "POST", body: JSON.stringify(body) },
+      token,
+    ),
+  getMessages: (baseUrl: string, token: string, bookingId: string) =>
+    requestJson<ChatMessage[]>(
+      baseUrl,
+      `/api/v1/garage/bookings/${encodeURIComponent(bookingId)}/messages`,
+      undefined,
+      token,
+    ),
+  sendMessage: (baseUrl: string, token: string, bookingId: string, text: string) =>
+    requestJson<ChatMessage>(
+      baseUrl,
+      `/api/v1/garage/bookings/${encodeURIComponent(bookingId)}/messages`,
+      { method: "POST", body: JSON.stringify({ text }) },
+      token,
+    ),
+
+  // Team management (owners manage managers & mechanics; managers manage mechanics only)
+  getTeam: (baseUrl: string, token: string) =>
+    requestJson<TeamMember[]>(baseUrl, "/api/v1/garage/team", undefined, token),
+  addTeamMember: (baseUrl: string, token: string, body: TeamMemberInput) =>
+    requestJson<TeamWithPassword>(
+      baseUrl,
+      "/api/v1/garage/team",
+      { method: "POST", body: JSON.stringify(body) },
+      token,
+    ),
+  updateTeamMember: (baseUrl: string, token: string, staffId: string, body: TeamMemberInput) =>
+    requestJson<TeamMember>(
+      baseUrl,
+      `/api/v1/garage/team/${encodeURIComponent(staffId)}`,
+      { method: "PUT", body: JSON.stringify(body) },
+      token,
+    ),
+  resetTeamPassword: (baseUrl: string, token: string, staffId: string) =>
+    requestJson<TeamWithPassword>(
+      baseUrl,
+      `/api/v1/garage/team/${encodeURIComponent(staffId)}/password-reset`,
+      { method: "POST", body: "{}" },
+      token,
+    ),
+};
