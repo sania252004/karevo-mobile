@@ -1,4 +1,5 @@
-import { Platform } from "react-native";
+import Constants from "expo-constants";
+import { NativeModules, Platform } from "react-native";
 
 import type {
   AdditionalWorkInput,
@@ -23,8 +24,49 @@ import type {
   TeamWithPassword,
 } from "../types/api";
 
-export const DEFAULT_API_BASE =
-  Platform.OS === "web" ? "http://localhost:8090" : "http://192.168.1.3:8090";
+const PROXY_PORT = "8090";
+
+function isTunnelHost(host: string): boolean {
+  return host.endsWith(".exp.direct") || host.endsWith(".expo.dev");
+}
+
+function extractHost(raw: string | undefined | null): string | null {
+  if (!raw || typeof raw !== "string") return null;
+  const cleaned = raw.replace(/^https?:\/\//i, "").replace(/^exp:\/\//i, "").split("/")[0];
+  const host = cleaned.split(":")[0]?.trim();
+  if (!host || isTunnelHost(host)) return null;
+  return host;
+}
+
+/**
+ * Resolves the auth-proxy base URL automatically for any developer/network:
+ * 1. Explicit EXPO_PUBLIC_API_URL (for deployed proxy or public tunnel URLs).
+ * 2. On web, uses the current browser hostname on port 8090.
+ * 3. On native (Expo Go / LAN), uses the Metro host IP on port 8090 automatically.
+ * 4. Fallback for emulators/simulators.
+ */
+function resolveDefaultApiBase(): string {
+  const envUrl = process.env.EXPO_PUBLIC_API_URL?.trim();
+  if (envUrl) return envUrl.replace(/\/+$/, "");
+
+  if (Platform.OS === "web" && typeof window !== "undefined" && window.location?.hostname) {
+    const protocol = window.location.protocol === "https:" ? "https:" : "http:";
+    return `${protocol}//${window.location.hostname}:${PROXY_PORT}`;
+  }
+
+  const manifestHost =
+    extractHost(Constants.expoConfig?.hostUri) ??
+    extractHost((Constants as { manifest2?: { extra?: { expoClient?: { hostUri?: string } } } }).manifest2?.extra?.expoClient?.hostUri) ??
+    extractHost(NativeModules.SourceCode?.scriptURL);
+
+  if (manifestHost) {
+    return `http://${manifestHost}:${PROXY_PORT}`;
+  }
+
+  return Platform.OS === "android" ? `http://10.0.2.2:${PROXY_PORT}` : `http://localhost:${PROXY_PORT}`;
+}
+
+export const DEFAULT_API_BASE = resolveDefaultApiBase();
 
 export function normalizeBaseUrl(raw: string): string {
   return (raw || DEFAULT_API_BASE).trim().replace(/\/+$/, "");
