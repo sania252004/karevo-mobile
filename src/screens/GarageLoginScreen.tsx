@@ -21,6 +21,7 @@ import {
   type OtpChallengeResponse,
   ROLE_META,
 } from "../types/api";
+import { normalizePhoneDigits, phoneToTechEmail } from "../utils/format";
 
 const ROLE_ICON: Record<GarageRole, keyof typeof Ionicons.glyphMap> = {
   GARAGE_OWNER: "ribbon",
@@ -33,6 +34,7 @@ export function GarageLoginScreen({ onOpenRegister }: { onOpenRegister?: () => v
 
   const [selectedRole, setSelectedRole] = useState<GarageRole>("GARAGE_OWNER");
   const [email, setEmail] = useState("");
+  const [phone, setPhone] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -50,17 +52,25 @@ export function GarageLoginScreen({ onOpenRegister }: { onOpenRegister?: () => v
   }, [cooldown]);
 
   const meta = ROLE_META[selectedRole];
+  const isTechnicianLogin = selectedRole === "MECHANIC";
 
   const handleSubmit = async () => {
-    if (!email.trim() || !password) {
+    if (isTechnicianLogin) {
+      const digits = normalizePhoneDigits(phone);
+      if (digits.length < 7 || !password) {
+        setError("Enter your valid mobile number and password.");
+        return;
+      }
+    } else if (!email.trim() || !password) {
       setError(`Enter your ${meta.label} email and password.`);
       return;
     }
+    const loginIdentifier = isTechnicianLogin ? phoneToTechEmail(phone) : email.trim();
     setBusy(true);
     setError("");
     setNotice("");
     try {
-      const result = await signIn(selectedRole, email.trim(), password);
+      const result = await signIn(selectedRole, loginIdentifier, password);
       if (result.otpRequired) {
         setOtpChallenge(result.challenge);
         setOtpCode("");
@@ -71,7 +81,9 @@ export function GarageLoginScreen({ onOpenRegister }: { onOpenRegister?: () => v
       setError(
         err instanceof Error
           ? err.message
-          : "Sign in failed. Please check your email and password.",
+          : isTechnicianLogin
+            ? "Sign in failed. Please check your mobile number and password."
+            : "Sign in failed. Please check your email and password.",
       );
     } finally {
       setBusy(false);
@@ -131,7 +143,14 @@ export function GarageLoginScreen({ onOpenRegister }: { onOpenRegister?: () => v
         style={{ flex: 1 }}
         behavior={Platform.OS === "ios" ? "padding" : "height"}
       >
-        <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+        <ScrollView
+          style={{ flex: 1 }}
+          contentContainerStyle={styles.content}
+          overScrollMode="never"
+          scrollEventThrottle={16}
+          showsVerticalScrollIndicator
+          keyboardShouldPersistTaps="handled"
+        >
           {otpChallenge ? (
             <>
               <View style={styles.hero}>
@@ -221,17 +240,35 @@ export function GarageLoginScreen({ onOpenRegister }: { onOpenRegister?: () => v
               </View>
 
               <View style={styles.card}>
-                <Text style={styles.label}>Email</Text>
-                <TextInput
-                  style={styles.input}
-                  value={email}
-                  onChangeText={setEmail}
-                  keyboardType="email-address"
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  placeholder={meta.placeholder}
-                  placeholderTextColor={COLORS.muted}
-                />
+                {isTechnicianLogin ? (
+                  <>
+                    <Text style={styles.label}>Mobile Number</Text>
+                    <TextInput
+                      style={styles.input}
+                      value={phone}
+                      onChangeText={setPhone}
+                      keyboardType="phone-pad"
+                      autoCapitalize="none"
+                      autoCorrect={false}
+                      placeholder="+971 50 123 4567"
+                      placeholderTextColor={COLORS.muted}
+                    />
+                  </>
+                ) : (
+                  <>
+                    <Text style={styles.label}>Email</Text>
+                    <TextInput
+                      style={styles.input}
+                      value={email}
+                      onChangeText={setEmail}
+                      keyboardType="email-address"
+                      autoCapitalize="none"
+                      autoCorrect={false}
+                      placeholder={meta.placeholder}
+                      placeholderTextColor={COLORS.muted}
+                    />
+                  </>
+                )}
 
                 <Text style={styles.label}>Password</Text>
                 <View style={styles.passWrap}>
@@ -286,7 +323,7 @@ export function GarageLoginScreen({ onOpenRegister }: { onOpenRegister?: () => v
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: COLORS.navy },
-  content: { padding: 18, paddingBottom: 40, gap: 14 },
+  content: { flexGrow: 1, padding: 18, paddingBottom: 40, gap: 14 },
   hero: { alignItems: "center", paddingTop: 10, paddingHorizontal: 10 },
   iconCircle: {
     width: 60,

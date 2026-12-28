@@ -102,7 +102,22 @@ export function HoursScreen() {
       <ScrollView
         style={{ flex: 1 }}
         contentContainerStyle={styles.content}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); void load(); }} tintColor={COLORS.teal} />}
+        overScrollMode="never"
+        scrollEventThrottle={16}
+        showsVerticalScrollIndicator
+        keyboardShouldPersistTaps="handled"
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={() => {
+              setRefreshing(true);
+              void load();
+            }}
+            tintColor={COLORS.teal}
+            colors={[COLORS.teal]}
+            progressBackgroundColor={COLORS.navy2}
+          />
+        }
       >
         <Text style={styles.title}>Working Hours</Text>
         <Text style={styles.sub}>
@@ -117,7 +132,7 @@ export function HoursScreen() {
         </Text>
 
         {!managesGarage ? (
-          <Text style={styles.hint}>Read-only — only garage owners and managers can change hours.</Text>
+          <Text style={styles.hint}>Read-only — only garage partners and managers can change hours.</Text>
         ) : null}
         {notice ? <Text style={styles.notice}>{notice}</Text> : null}
         {error ? <Text style={styles.error}>{error}</Text> : null}
@@ -198,7 +213,7 @@ export function HoursScreen() {
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: COLORS.navy },
-  content: { padding: 16, gap: 12, paddingBottom: 36 },
+  content: { flexGrow: 1, padding: 16, gap: 12, paddingBottom: 36 },
   title: { color: COLORS.white, fontSize: 22, fontWeight: "800" },
   sub: { color: COLORS.slate, fontSize: 13, lineHeight: 19 },
   hint: { color: "#fcd34d", fontSize: 12.5, fontWeight: "600" },

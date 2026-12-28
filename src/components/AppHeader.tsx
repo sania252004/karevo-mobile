@@ -7,17 +7,15 @@ import { useApp } from "../context/AppContext";
 import { useGarageAuth } from "../context/GarageAuthContext";
 import { resolveMediaUrl } from "../services/api";
 import { COLORS } from "../theme/colors";
-import { ROLE_META } from "../types/api";
 
 export function AppHeader() {
   const { home, apiBaseUrl } = useApp();
-  const { status, user, activeRole } = useGarageAuth();
+  const { status, user } = useGarageAuth();
   const insets = useSafeAreaInsets();
   const [logoFailed, setLogoFailed] = useState(false);
 
   const logoUrl = logoFailed ? "" : resolveMediaUrl(home?.logoUrl, apiBaseUrl);
   const signedIn = status === "ready" && Boolean(user);
-  const badgeText = signedIn && activeRole ? ROLE_META[activeRole].badge : "";
 
   if (!signedIn && !logoUrl) {
     return <View style={{ height: Math.max(insets.top, 12), backgroundColor: COLORS.navy }} />;
@@ -34,18 +32,13 @@ export function AppHeader() {
             onError={() => setLogoFailed(true)}
           />
         ) : null}
-        {badgeText ? (
-          <View style={styles.tag}>
-            <Text style={styles.tagText}>{badgeText}</Text>
-          </View>
-        ) : null}
       </View>
 
       {signedIn ? (
         <View style={styles.userPill}>
           <Ionicons name="person-circle-outline" size={14} color={COLORS.teal} />
           <Text style={styles.userText} numberOfLines={1}>
-            {user?.fullName?.split(" ")[0] || "Staff"}
+            {user?.fullName?.trim() || "Staff"}
           </Text>
         </View>
       ) : null}
@@ -80,7 +73,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 4,
-    maxWidth: 130,
+    maxWidth: 220,
     backgroundColor: COLORS.navy2,
     borderRadius: 999,
     paddingHorizontal: 9,

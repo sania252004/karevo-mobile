@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   ActivityIndicator,
   Modal,
+  Platform,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -21,6 +22,7 @@ import { useGarageAuth } from "../context/GarageAuthContext";
 import { api } from "../services/api";
 import { COLORS } from "../theme/colors";
 import { type GarageRole, ROLE_META, type TeamMember, highestGarageRole } from "../types/api";
+import { formatStaffContact, normalizePhoneDigits, phoneToTechEmail, techEmailToPhone } from "../utils/format";
 
 type RoleFilter = "ALL" | GarageRole;
 
@@ -39,12 +41,13 @@ export function TeamScreen() {
   const [editing, setEditing] = useState<TeamMember | null>(null);
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
+  const [phone, setPhone] = useState("");
   const [role, setRole] = useState<"GARAGE_MANAGER" | "MECHANIC">("MECHANIC");
   const [active, setActive] = useState(true);
   const [busy, setBusy] = useState(false);
   const [formErr, setFormErr] = useState("");
 
-  const [tempPwInfo, setTempPwInfo] = useState<{ email: string; password: string } | null>(null);
+  const [tempPwInfo, setTempPwInfo] = useState<{ contact: string; password: string } | null>(null);
 
   const canManageOwnerView = activeRole === "GARAGE_OWNER" && isOwner;
 
@@ -118,6 +121,7 @@ export function TeamScreen() {
     setEditing(null);
     setFullName("");
     setEmail("");
+    setPhone("");
     setRole("MECHANIC");
     setActive(true);
     setFormErr("");
@@ -126,9 +130,11 @@ export function TeamScreen() {
 
   const openEdit = (m: TeamMember) => {
     const mRole = highestGarageRole(m.roles);
+    const derivedPhone = techEmailToPhone(m.email);
     setEditing(m);
     setFullName(m.fullName);
-    setEmail(m.email);
+    setEmail(derivedPhone ? "" : m.email);
+    setPhone(derivedPhone ?? "");
     setRole(mRole === "GARAGE_MANAGER" ? "GARAGE_MANAGER" : "MECHANIC");
     setActive(m.active);
     setFormErr("");
@@ -137,9 +143,20 @@ export function TeamScreen() {
 
   const handleSave = async () => {
     if (!token) return;
-    if (!fullName.trim() || (!editing && !email.includes("@"))) {
-      setFormErr("Enter a valid name" + (editing ? "." : " and email."));
+    const isTech = role === "MECHANIC";
+    if (!fullName.trim()) {
+      setFormErr("Enter a valid name.");
       return;
+    }
+    if (!editing) {
+      if (isTech && normalizePhoneDigits(phone).length < 7) {
+        setFormErr("Enter a valid mobile number for the technician.");
+        return;
+      }
+      if (!isTech && !email.includes("@")) {
+        setFormErr("Enter a valid email address for the manager.");
+        return;
+      }
     }
     setBusy(true);
     setFormErr("");
@@ -153,14 +170,15 @@ export function TeamScreen() {
         setModalOpen(false);
         setNotice("Team member updated.");
       } else {
+        const loginEmail = isTech ? phoneToTechEmail(phone) : email.trim();
         const res = await api.addTeamMember(apiBaseUrl, token, {
           fullName: fullName.trim(),
-          email: email.trim(),
+          email: loginEmail,
           role,
           active: true,
         });
         setModalOpen(false);
-        setTempPwInfo({ email: res.staff.email, password: res.temporaryPassword });
+        setTempPwInfo({ contact: formatStaffContact(res.staff.email), password: res.temporaryPassword });
         setNotice(`${res.staff.fullName} added.`);
       }
       await load();
@@ -177,7 +195,7 @@ export function TeamScreen() {
     setError("");
     try {
       const res = await api.resetTeamPassword(apiBaseUrl, token, m.id);
-      setTempPwInfo({ email: res.staff.email, password: res.temporaryPassword });
+      setTempPwInfo({ contact: formatStaffContact(res.staff.email), password: res.temporaryPassword });
     } catch (err) {
       handleUnauthorized(err);
       setError(err instanceof Error ? err.message : "Could not reset password.");
@@ -192,7 +210,7 @@ export function TeamScreen() {
           <Ionicons name="lock-closed-outline" size={44} color={COLORS.teal} />
           <Text style={styles.title}>Team Management</Text>
           <Text style={styles.emptyText}>
-            Only Owners and Managers can view and manage workshop staff.
+            Only Partners and Managers can view and manage workshop staff.
           </Text>
         </View>
       </View>
@@ -203,7 +221,12 @@ export function TeamScreen() {
     <View style={styles.screen}>
       <AppHeader />
       <ScrollView
+        style={styles.scroll}
         contentContainerStyle={styles.content}
+        overScrollMode="never"
+        scrollEventThrottle={16}
+        showsVerticalScrollIndicator
+        keyboardShouldPersistTaps="handled"
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
@@ -212,6 +235,8 @@ export function TeamScreen() {
               void load();
             }}
             tintColor={COLORS.teal}
+            colors={[COLORS.teal]}
+            progressBackgroundColor={COLORS.navy2}
           />
         }
       >
@@ -220,12 +245,9 @@ export function TeamScreen() {
             <Text style={styles.title}>Team ({visibleMembers.length})</Text>
             <Text style={styles.sub}>
               {canManageOwnerView
-                ? "Manage Managers (0, 1, or more) and N Mechanics."
-                : "Manage Mechanics for this garage."}
+                ? "Manage Managers (0, 1, or more) and Technicians."
+                : "Manage Technicians for this garage."}
             </Text>
-            {user?.garageId ? (
-              <Text style={styles.garageIdLine} numberOfLines={1}>Garage ID: {user.garageId}</Text>
-            ) : null}
           </View>
           <TouchableOpacity style={styles.addBtn} onPress={openAdd}>
             <Ionicons name="add" size={18} color={COLORS.navy} />
@@ -233,12 +255,21 @@ export function TeamScreen() {
           </TouchableOpacity>
         </View>
 
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterRow}>
+        <ScrollView
+          horizontal
+          style={styles.filterScroll}
+          nestedScrollEnabled
+          showsHorizontalScrollIndicator={Platform.OS === "web"}
+          keyboardShouldPersistTaps="handled"
+          overScrollMode="never"
+          scrollEventThrottle={16}
+          contentContainerStyle={styles.filterRow}
+        >
           {([
             { key: "ALL", label: `All (${counts.all})` },
-            ...(isOwner ? [{ key: "GARAGE_OWNER" as RoleFilter, label: `Owners (${counts.owners})` }] : []),
+            ...(isOwner ? [{ key: "GARAGE_OWNER" as RoleFilter, label: `Partners (${counts.owners})` }] : []),
             { key: "GARAGE_MANAGER", label: `Managers (${counts.managers})` },
-            { key: "MECHANIC", label: `Mechanics (${counts.mechanics})` },
+            { key: "MECHANIC", label: `Technicians (${counts.mechanics})` },
           ] as { key: RoleFilter; label: string }[]).map((opt) => {
             const activeChip = roleFilter === opt.key;
             return (
@@ -265,7 +296,7 @@ export function TeamScreen() {
               {roleFilter === "GARAGE_MANAGER"
                 ? "No managers added — a garage can operate with 0, 1, or multiple managers."
                 : roleFilter === "MECHANIC"
-                  ? "No mechanics added yet. Tap Add to assign mechanics to this garage."
+                  ? "No technicians added yet. Tap Add to assign technicians to this garage."
                   : "No team members found."}
             </Text>
           </View>
@@ -279,7 +310,7 @@ export function TeamScreen() {
               <View style={styles.rowBetween}>
                 <View style={{ flex: 1 }}>
                   <Text style={styles.name}>{m.fullName}</Text>
-                  <Text style={styles.meta}>{m.email}</Text>
+                  <Text style={styles.meta}>{formatStaffContact(m.email)}</Text>
                 </View>
                 <View style={[styles.badge, !m.active && styles.badgeOff]}>
                   <Text style={[styles.badgeText, !m.active && { color: "#fca5a5" }]}>
@@ -305,8 +336,8 @@ export function TeamScreen() {
                   {m.id === user?.id
                     ? `You (${actualRole ? ROLE_META[actualRole].label : ""})`
                     : mRole === "GARAGE_OWNER"
-                      ? "Owner account (protected)"
-                      : "Only Owner can manage Managers"}
+                      ? "Partner account (protected)"
+                      : "Only Partner can manage Managers"}
                 </Text>
               )}
             </View>
@@ -326,15 +357,27 @@ export function TeamScreen() {
               placeholderTextColor={COLORS.muted}
             />
             {!editing ? (
-              <TextInput
-                style={styles.input}
-                value={email}
-                onChangeText={setEmail}
-                keyboardType="email-address"
-                autoCapitalize="none"
-                placeholder="Email address"
-                placeholderTextColor={COLORS.muted}
-              />
+              role === "MECHANIC" ? (
+                <TextInput
+                  style={styles.input}
+                  value={phone}
+                  onChangeText={setPhone}
+                  keyboardType="phone-pad"
+                  autoCapitalize="none"
+                  placeholder="Mobile number (e.g. +971 50 123 4567)"
+                  placeholderTextColor={COLORS.muted}
+                />
+              ) : (
+                <TextInput
+                  style={styles.input}
+                  value={email}
+                  onChangeText={setEmail}
+                  keyboardType="email-address"
+                  autoCapitalize="none"
+                  placeholder="Email address"
+                  placeholderTextColor={COLORS.muted}
+                />
+              )
             ) : null}
 
             <View style={styles.roleRow}>
@@ -353,7 +396,7 @@ export function TeamScreen() {
                 onPress={() => setRole("MECHANIC")}
               >
                 <Text style={[styles.roleChipText, role === "MECHANIC" && styles.roleChipTextActive]}>
-                  Mechanic
+                  Technician
                 </Text>
               </TouchableOpacity>
             </View>
@@ -388,7 +431,7 @@ export function TeamScreen() {
           <Pressable style={styles.dialog} onPress={(e) => e.stopPropagation()}>
             <Text style={styles.dialogTitle}>Temporary Password</Text>
             <Text style={styles.sub}>
-              Share this once with {tempPwInfo?.email}. They will be asked to change it after signing in.
+              Share this once with {tempPwInfo?.contact}. They can change it anytime after signing in.
             </Text>
             <View style={styles.pwBox}>
               <Text style={styles.pwText} selectable>{tempPwInfo?.password}</Text>
@@ -405,11 +448,12 @@ export function TeamScreen() {
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: COLORS.navy },
-  content: { padding: 16, gap: 12, paddingBottom: 36 },
+  scroll: { flex: 1 },
+  content: { flexGrow: 1, padding: 16, gap: 12, paddingBottom: 36 },
   headerRow: { flexDirection: "row", alignItems: "center", gap: 10 },
   title: { color: COLORS.white, fontSize: 22, fontWeight: "800" },
   sub: { color: COLORS.slate, fontSize: 12.5, lineHeight: 18, marginTop: 2 },
-  garageIdLine: { color: COLORS.teal, fontSize: 11, fontWeight: "700", marginTop: 3 },
+  filterScroll: { flexGrow: 0 },
   filterRow: { gap: 8, paddingVertical: 2 },
   filterChip: {
     borderWidth: 1,

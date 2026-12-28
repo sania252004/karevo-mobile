@@ -30,11 +30,124 @@ const OWNER_OTP_FIXED_CODE = (process.env.OWNER_OTP_FIXED_CODE || "").trim();
 const OTP_TTL_MS = 5 * 60 * 1000;
 const OTP_RESEND_COOLDOWN_MS = 30 * 1000;
 const OTP_MAX_ATTEMPTS = 5;
+const REFRESH_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+const SESSION_KEY_FILE = path.join(__dirname, ".session-key");
+const SESSIONS_FILE = path.join(__dirname, ".sessions.json");
+
+function loadSessionKey() {
+  try {
+    if (fs.existsSync(SESSION_KEY_FILE)) {
+      const buf = Buffer.from(fs.readFileSync(SESSION_KEY_FILE, "utf8").trim(), "base64");
+      if (buf.length === 32) return buf;
+    }
+  } catch {
+    // Regenerate below if unreadable.
+  }
+  const key = crypto.randomBytes(32);
+  fs.writeFileSync(SESSION_KEY_FILE, key.toString("base64"), { mode: 0o600 });
+  return key;
+}
+
+const SESSION_KEY = loadSessionKey();
+
+function hashToken(token) {
+  return crypto.createHash("sha256").update(String(token || "")).digest("hex");
+}
+
+function loadSessionsMap() {
+  try {
+    if (!fs.existsSync(SESSIONS_FILE)) return {};
+    const parsed = JSON.parse(fs.readFileSync(SESSIONS_FILE, "utf8"));
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveSessionsMap(map) {
+  const tmp = `${SESSIONS_FILE}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(map), { mode: 0o600 });
+  fs.renameSync(tmp, SESSIONS_FILE);
+}
+
+function encryptPayload(obj) {
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv("aes-256-gcm", SESSION_KEY, iv);
+  const encrypted = Buffer.concat([cipher.update(JSON.stringify(obj), "utf8"), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return {
+    iv: iv.toString("base64"),
+    tag: tag.toString("base64"),
+    data: encrypted.toString("base64"),
+  };
+}
+
+function decryptPayload(entry) {
+  const decipher = crypto.createDecipheriv(
+    "aes-256-gcm",
+    SESSION_KEY,
+    Buffer.from(entry.iv, "base64"),
+  );
+  decipher.setAuthTag(Buffer.from(entry.tag, "base64"));
+  const decrypted = Buffer.concat([
+    decipher.update(Buffer.from(entry.data, "base64")),
+    decipher.final(),
+  ]);
+  return JSON.parse(decrypted.toString("utf8"));
+}
+
+function issueRefreshToken(loginEmail, password, expectedRole) {
+  const refreshToken = crypto.randomBytes(32).toString("base64url");
+  const key = hashToken(refreshToken);
+  const expiresAt = Date.now() + REFRESH_TTL_MS;
+  const map = loadSessionsMap();
+  map[key] = { ...encryptPayload({ loginEmail, password, expectedRole }), expiresAt };
+  saveSessionsMap(map);
+  return refreshToken;
+}
+
+function readRefreshRecord(refreshToken) {
+  if (!refreshToken || typeof refreshToken !== "string") return null;
+  const key = hashToken(refreshToken);
+  const map = loadSessionsMap();
+  const entry = map[key];
+  if (!entry) return null;
+  if (!entry.expiresAt || entry.expiresAt <= Date.now()) {
+    delete map[key];
+    saveSessionsMap(map);
+    return null;
+  }
+  try {
+    const payload = decryptPayload(entry);
+    return { key, ...payload };
+  } catch {
+    delete map[key];
+    saveSessionsMap(map);
+    return null;
+  }
+}
+
+function touchRefreshRecord(key) {
+  const map = loadSessionsMap();
+  if (!map[key]) return;
+  map[key].expiresAt = Date.now() + REFRESH_TTL_MS;
+  saveSessionsMap(map);
+}
+
+function revokeRefreshToken(refreshToken) {
+  if (!refreshToken || typeof refreshToken !== "string") return;
+  const key = hashToken(refreshToken);
+  const map = loadSessionsMap();
+  if (key in map) {
+    delete map[key];
+    saveSessionsMap(map);
+  }
+}
 
 /** Held Owner login tokens awaiting OTP verification. Never exposed before verification. */
 const pendingOtpChallenges = new Map();
 
-// Clean up expired challenges periodically.
+// Clean up expired challenges and persistent sessions periodically.
 setInterval(() => {
   const now = Date.now();
   for (const [id, entry] of pendingOtpChallenges.entries()) {
@@ -43,12 +156,22 @@ setInterval(() => {
       void revokeBackendToken(entry.accessToken);
     }
   }
+  const map = loadSessionsMap();
+  let dirty = false;
+  for (const [k, entry] of Object.entries(map)) {
+    if (!entry?.expiresAt || entry.expiresAt <= now) {
+      delete map[k];
+      dirty = true;
+    }
+  }
+  if (dirty) saveSessionsMap(map);
 }, 60 * 1000).unref();
 
 // Strictly Garage Hub + public catalog/onboarding routes.
 const ALLOWED_PREFIXES = [
   "/api/v1/garage/",
   "/api/v1/garages/",
+  "/api/v1/providers/",
   "/api/v1/staff/me",
   "/api/v1/promotion-templates",
   "/api/v1/branding",
@@ -113,6 +236,14 @@ function safeEqual(a, b) {
   return crypto.timingSafeEqual(ba, bb);
 }
 
+function phoneToTechEmail(raw) {
+  let digits = String(raw || "").replace(/\D/g, "");
+  if (digits.startsWith("00")) digits = digits.slice(2);
+  if (digits.length === 10 && digits.startsWith("0")) digits = `971${digits.slice(1)}`;
+  else if (digits.length === 9 && digits.startsWith("5")) digits = `971${digits}`;
+  return digits ? `tech.${digits}@karevo.tech` : "";
+}
+
 async function revokeBackendToken(token) {
   if (!token) return;
   try {
@@ -153,9 +284,17 @@ const server = http.createServer(async (req, res) => {
         sendJson(res, 400, { detail: "Invalid JSON body" });
         return;
       }
+      const rawIdentifier =
+        typeof input.phone === "string" && input.phone.trim()
+          ? input.phone.trim()
+          : typeof input.email === "string"
+            ? input.email.trim()
+            : "";
+      const loginEmail =
+        rawIdentifier && !rawIdentifier.includes("@") ? phoneToTechEmail(rawIdentifier) : rawIdentifier;
       const payload = JSON.stringify({
         portal: "GARAGE",
-        email: typeof input.email === "string" ? input.email.trim() : "",
+        email: loginEmail,
         password: typeof input.password === "string" ? input.password : "",
       });
       const upstream = await fetch(`${BACKEND_URL}/api/v1/staff/auth/token`, {
@@ -188,6 +327,7 @@ const server = http.createServer(async (req, res) => {
         return;
       }
       const me = await meRes.json();
+      const mustChangePassword = Boolean(tokenData.mustChangePassword || me.mustChangePassword);
       const roles = Array.isArray(me.roles) ? me.roles : [];
       const actualRole = roles.includes("GARAGE_OWNER")
         ? "GARAGE_OWNER"
@@ -196,6 +336,19 @@ const server = http.createServer(async (req, res) => {
           : roles.includes("MECHANIC")
             ? "MECHANIC"
             : null;
+
+      // Backend issues tokens with empty roles when mustChangePassword=true;
+      // those tokens already passed GARAGE portal auth and can only change the password.
+      if (!actualRole && mustChangePassword) {
+        sendJson(res, 200, {
+          otpRequired: false,
+          accessToken: tokenData.accessToken,
+          expiresIn: tokenData.expiresIn,
+          mustChangePassword: true,
+          user: { ...me, mustChangePassword: true },
+        });
+        return;
+      }
 
       if (!actualRole) {
         await revokeBackendToken(tokenData.accessToken);
@@ -232,6 +385,8 @@ const server = http.createServer(async (req, res) => {
           mustChangePassword: Boolean(tokenData.mustChangePassword),
           user: me,
           expectedRole: actualRole,
+          loginEmail,
+          loginPassword: typeof input.password === "string" ? input.password : "",
           destination,
           code,
           attempts: 0,
@@ -249,10 +404,14 @@ const server = http.createServer(async (req, res) => {
         return;
       }
 
+      const refreshToken = !mustChangePassword
+        ? issueRefreshToken(loginEmail, typeof input.password === "string" ? input.password : "", effectiveRole)
+        : undefined;
       sendJson(res, 200, {
         otpRequired: false,
         accessToken: tokenData.accessToken,
         expiresIn: tokenData.expiresIn,
+        ...(refreshToken ? { refreshToken } : {}),
         mustChangePassword: Boolean(tokenData.mustChangePassword),
         user: me,
       });
@@ -294,9 +453,14 @@ const server = http.createServer(async (req, res) => {
       }
 
       pendingOtpChallenges.delete(challengeId);
+      const refreshToken =
+        !entry.mustChangePassword && entry.loginEmail && entry.loginPassword
+          ? issueRefreshToken(entry.loginEmail, entry.loginPassword, entry.expectedRole)
+          : undefined;
       sendJson(res, 200, {
         accessToken: entry.accessToken,
         expiresIn: entry.expiresIn,
+        ...(refreshToken ? { refreshToken } : {}),
         mustChangePassword: entry.mustChangePassword,
         user: entry.user,
       });
@@ -362,10 +526,95 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    if (pathname === "/api/mobile/garage/auth/refresh" && req.method === "POST") {
+      if (!PORTAL_CLIENT_SECRET) {
+        sendJson(res, 500, { detail: "PORTAL_CLIENT_SECRET is missing in auth-proxy/.env" });
+        return;
+      }
+      let input = {};
+      try {
+        input = await readJson(req);
+      } catch {
+        sendJson(res, 400, { detail: "Invalid JSON body" });
+        return;
+      }
+      const refreshToken = typeof input.refreshToken === "string" ? input.refreshToken.trim() : "";
+      const record = readRefreshRecord(refreshToken);
+      if (!record?.loginEmail || !record?.password) {
+        sendJson(res, 401, { detail: "Session expired. Please sign in again." });
+        return;
+      }
+      const upstream = await fetch(`${BACKEND_URL}/api/v1/staff/auth/token`, {
+        method: "POST",
+        headers: {
+          Accept: "application/json",
+          "Content-Type": "application/json",
+          Authorization: `Basic ${Buffer.from(`${PORTAL_CLIENT_ID}:${PORTAL_CLIENT_SECRET}`).toString("base64")}`,
+        },
+        body: JSON.stringify({
+          portal: "GARAGE",
+          email: record.loginEmail,
+          password: record.password,
+        }),
+      });
+      if (!upstream.ok) {
+        revokeRefreshToken(refreshToken);
+        sendJson(res, 401, { detail: "Session expired. Please sign in again." });
+        return;
+      }
+      const tokenData = await upstream.json();
+      const meRes = await fetch(`${BACKEND_URL}/api/v1/staff/me`, {
+        headers: { Accept: "application/json", Authorization: `Bearer ${tokenData.accessToken}` },
+      });
+      if (!meRes.ok) {
+        await revokeBackendToken(tokenData.accessToken);
+        sendJson(res, 502, { detail: "Could not refresh account session." });
+        return;
+      }
+      const me = await meRes.json();
+      if (tokenData.mustChangePassword || me.mustChangePassword) {
+        revokeRefreshToken(refreshToken);
+        await revokeBackendToken(tokenData.accessToken);
+        sendJson(res, 401, { detail: "Password reset required. Please sign in again." });
+        return;
+      }
+      const roles = Array.isArray(me.roles) ? me.roles : [];
+      const actualRole = roles.includes("GARAGE_OWNER")
+        ? "GARAGE_OWNER"
+        : roles.includes("GARAGE_MANAGER")
+          ? "GARAGE_MANAGER"
+          : roles.includes("MECHANIC")
+            ? "MECHANIC"
+            : null;
+      if (!actualRole) {
+        revokeRefreshToken(refreshToken);
+        await revokeBackendToken(tokenData.accessToken);
+        sendJson(res, 401, { detail: "Session expired. Please sign in again." });
+        return;
+      }
+      touchRefreshRecord(record.key);
+      sendJson(res, 200, {
+        accessToken: tokenData.accessToken,
+        expiresIn: tokenData.expiresIn,
+        refreshToken,
+        mustChangePassword: false,
+        user: me,
+      });
+      return;
+    }
+
     if (
       (pathname === "/api/mobile/garage/auth/logout" || pathname === "/api/mobile/staff/auth/logout") &&
       req.method === "POST"
     ) {
+      try {
+        const body = await readJson(req);
+        if (typeof body?.refreshToken === "string" && body.refreshToken.trim()) {
+          revokeRefreshToken(body.refreshToken.trim());
+        }
+      } catch {
+        // Ignore empty/non-JSON body on logout.
+      }
       const headers = { Accept: "application/json" };
       if (req.headers.authorization) headers.Authorization = req.headers.authorization;
       const upstream = await fetch(`${BACKEND_URL}/api/v1/staff/auth/logout`, {

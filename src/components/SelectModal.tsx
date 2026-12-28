@@ -33,6 +33,11 @@ export function SelectModal({ visible, title, options, value, onSelect, onClose 
             data={options}
             keyExtractor={(item) => item.value}
             style={styles.list}
+            overScrollMode="never"
+            scrollEventThrottle={16}
+            showsVerticalScrollIndicator
+            keyboardShouldPersistTaps="handled"
+            removeClippedSubviews={false}
             renderItem={({ item }) => {
               const selected = item.value === value;
               return (

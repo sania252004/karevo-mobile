@@ -113,7 +113,7 @@ export function RequestsScreen() {
           <Ionicons name="lock-closed-outline" size={44} color={COLORS.teal} />
           <Text style={styles.title}>Quote Requests</Text>
           <Text style={styles.emptyText}>
-            Only garage owners and managers can view and respond to customer quote requests.
+            Only garage partners and managers can view and respond to customer quote requests.
           </Text>
         </View>
       </View>
@@ -140,10 +140,27 @@ export function RequestsScreen() {
         </View>
       ) : (
         <FlatList
+          style={styles.flatList}
           data={requests}
           keyExtractor={(item) => item.id}
           contentContainerStyle={styles.list}
-          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); void load(); }} tintColor={COLORS.teal} />}
+          overScrollMode="never"
+          scrollEventThrottle={16}
+          showsVerticalScrollIndicator
+          keyboardShouldPersistTaps="handled"
+          removeClippedSubviews={false}
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={() => {
+                setRefreshing(true);
+                void load();
+              }}
+              tintColor={COLORS.teal}
+              colors={[COLORS.teal]}
+              progressBackgroundColor={COLORS.navy2}
+            />
+          }
           ListEmptyComponent={
             <View style={styles.emptyBox}>
               <Ionicons name="document-text-outline" size={40} color={COLORS.slate} />
@@ -303,7 +320,8 @@ const styles = StyleSheet.create({
   title: { color: COLORS.white, fontSize: 22, fontWeight: "800" },
   sub: { color: COLORS.slate, fontSize: 13 },
   notice: { color: "#6ee7b7", fontSize: 12.5, fontWeight: "700", marginTop: 4 },
-  list: { padding: 16, gap: 12, paddingBottom: 32 },
+  flatList: { flex: 1 },
+  list: { flexGrow: 1, padding: 16, gap: 12, paddingBottom: 32 },
   card: {
     backgroundColor: COLORS.navy2,
     borderRadius: 16,

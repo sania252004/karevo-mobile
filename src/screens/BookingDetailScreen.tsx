@@ -16,15 +16,18 @@ import {
   View,
 } from "react-native";
 
+import { InvoiceModal } from "../components/InvoiceModal";
 import { SelectModal } from "../components/SelectModal";
 import { SlaBadge } from "../components/SlaBadge";
 import { useApp } from "../context/AppContext";
 import { useGarageAuth } from "../context/GarageAuthContext";
 import { api } from "../services/api";
 import { COLORS } from "../theme/colors";
-import type { ChatMessage, GarageBooking, TeamMember } from "../types/api";
+import type { ChatMessage, GarageBooking, InvoiceResponse, TeamMember } from "../types/api";
 import { DELIVERY_LABELS, formatDateTime, formatMoney, humanize } from "../utils/format";
 import { statusColor } from "./BookingsScreen";
+
+const invoiceCache = new Map<string, InvoiceResponse>();
 
 export function BookingDetailScreen({
   bookingId,
@@ -58,6 +61,65 @@ export function BookingDetailScreen({
   const [extraDesc, setExtraDesc] = useState("");
   const [extraParts, setExtraParts] = useState("");
   const [extraLabor, setExtraLabor] = useState("");
+
+  const [invoiceOpen, setInvoiceOpen] = useState(false);
+  const [invoiceLoading, setInvoiceLoading] = useState(false);
+  const [invoiceErr, setInvoiceErr] = useState("");
+  const [invoiceData, setInvoiceData] = useState<InvoiceResponse | null>(
+    () => invoiceCache.get(bookingId) ?? null,
+  );
+  const invoiceInFlightRef = useRef<Promise<InvoiceResponse | null> | null>(null);
+
+  const fetchInvoice = useCallback(
+    async (id: string, silent: boolean): Promise<InvoiceResponse | null> => {
+      if (!token || !managesGarage) return null;
+      if (invoiceInFlightRef.current) return invoiceInFlightRef.current;
+
+      const hasCached = invoiceCache.has(id);
+      if (!silent && !hasCached) setInvoiceLoading(true);
+      if (!silent) setInvoiceErr("");
+
+      const task = api
+        .getBookingInvoice(apiBaseUrl, token, id)
+        .then((inv) => {
+          invoiceCache.set(id, inv);
+          setInvoiceData(inv);
+          setInvoiceErr("");
+          return inv;
+        })
+        .catch((err) => {
+          handleUnauthorized(err);
+          if (!silent && !invoiceCache.has(id)) {
+            setInvoiceErr(err instanceof Error ? err.message : "Could not load invoice.");
+          }
+          return null;
+        })
+        .finally(() => {
+          invoiceInFlightRef.current = null;
+          if (!silent) setInvoiceLoading(false);
+        });
+
+      invoiceInFlightRef.current = task;
+      return task;
+    },
+    [apiBaseUrl, token, managesGarage, handleUnauthorized],
+  );
+
+  const openInvoice = async () => {
+    const id = booking?.id ?? bookingId;
+    if (!token || !id) return;
+    const cached = invoiceCache.get(id) ?? null;
+    if (cached) {
+      setInvoiceData(cached);
+      setInvoiceLoading(false);
+      setInvoiceErr("");
+      setInvoiceOpen(true);
+      void fetchInvoice(id, true);
+      return;
+    }
+    setInvoiceOpen(true);
+    await fetchInvoice(id, false);
+  };
   const [extraWarranty, setExtraWarranty] = useState("3");
   const [extraTerms, setExtraTerms] = useState("");
   const [extraBusy, setExtraBusy] = useState(false);
@@ -66,6 +128,10 @@ export function BookingDetailScreen({
   const load = useCallback(async () => {
     if (!token) return;
     setError("");
+    if (managesGarage) {
+      // Prefetch invoice in parallel so tapping "View Invoice Bill" opens instantaneously.
+      void fetchInvoice(bookingId, true);
+    }
     try {
       const [b, msgs, team] = await Promise.all([
         api.getBooking(apiBaseUrl, token, bookingId),
@@ -82,7 +148,7 @@ export function BookingDetailScreen({
       setLoading(false);
       setRefreshing(false);
     }
-  }, [apiBaseUrl, token, bookingId, managesGarage, handleUnauthorized]);
+  }, [apiBaseUrl, token, bookingId, managesGarage, handleUnauthorized, fetchInvoice]);
 
   useEffect(() => {
     void load();
@@ -101,6 +167,7 @@ export function BookingDetailScreen({
     try {
       const next = await api.acceptBooking(apiBaseUrl, token, booking.id);
       setBooking(next);
+      void fetchInvoice(next.id, true);
       flash("Booking accepted.");
     } catch (err) {
       handleUnauthorized(err);
@@ -119,6 +186,7 @@ export function BookingDetailScreen({
       const next = await api.advanceBooking(apiBaseUrl, token, booking.id, advanceNote);
       setBooking(next);
       setAdvanceNote("");
+      void fetchInvoice(next.id, true);
       flash(`Moved to ${humanize(next.status)}.`);
     } catch (err) {
       handleUnauthorized(err);
@@ -137,10 +205,10 @@ export function BookingDetailScreen({
     try {
       const next = await api.assignMechanic(apiBaseUrl, token, booking.id, mechanicId || null);
       setBooking(next);
-      flash(mechanicId ? "Mechanic assigned." : "Mechanic unassigned.");
+      flash(mechanicId ? "Technician assigned." : "Technician unassigned.");
     } catch (err) {
       handleUnauthorized(err);
-      setError(err instanceof Error ? err.message : "Could not assign mechanic.");
+      setError(err instanceof Error ? err.message : "Could not assign technician.");
     } finally {
       setBusy(false);
     }
@@ -219,7 +287,21 @@ export function BookingDetailScreen({
           ref={scrollRef}
           style={{ flex: 1 }}
           contentContainerStyle={styles.content}
-          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); void load(); }} tintColor={COLORS.teal} />}
+          overScrollMode="never"
+          scrollEventThrottle={16}
+          showsVerticalScrollIndicator
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={() => {
+                setRefreshing(true);
+                void load();
+              }}
+              tintColor={COLORS.teal}
+              colors={[COLORS.teal]}
+              progressBackgroundColor={COLORS.navy2}
+            />
+          }
           keyboardShouldPersistTaps="handled"
         >
           {loading ? (
@@ -252,10 +334,19 @@ export function BookingDetailScreen({
                 <InfoRow label="Delivery" value={humanize(booking.deliveryMode, DELIVERY_LABELS)} />
                 <InfoRow label="Scheduled" value={booking.scheduledAt ? formatDateTime(booking.scheduledAt) : "—"} />
                 {booking.addressLine ? <InfoRow label="Address" value={booking.addressLine} /> : null}
-                <InfoRow label="Mechanic" value={booking.assignedMechanicName || "Unassigned"} />
+                <InfoRow label="Technician" value={booking.assignedMechanicName || "Unassigned"} />
                 <InfoRow label="Total" value={formatMoney(booking.total, booking.currency)} highlight />
                 {booking.discountAmount > 0 ? (
                   <InfoRow label="Discount" value={`-${formatMoney(booking.discountAmount, booking.currency)}`} />
+                ) : null}
+                {managesGarage ? (
+                  <TouchableOpacity
+                    style={[styles.outlineBtn, { marginTop: 6 }]}
+                    onPress={() => void openInvoice()}
+                  >
+                    <Ionicons name="receipt-outline" size={16} color={COLORS.teal} />
+                    <Text style={styles.outlineText}>View Invoice Bill</Text>
+                  </TouchableOpacity>
                 ) : null}
               </View>
 
@@ -268,7 +359,7 @@ export function BookingDetailScreen({
                         {busy ? <ActivityIndicator color={COLORS.navy} /> : <Text style={styles.primaryText}>Accept Booking</Text>}
                       </TouchableOpacity>
                     ) : (
-                      <Text style={styles.mutedText}>A garage manager or owner must accept this booking first.</Text>
+                      <Text style={styles.mutedText}>A garage manager or partner must accept this booking first.</Text>
                     )
                   ) : booking.nextStatus ? (
                     <View style={{ gap: 8 }}>
@@ -280,6 +371,15 @@ export function BookingDetailScreen({
                         placeholderTextColor={COLORS.muted}
                         maxLength={1000}
                       />
+                      {booking.nextStatus === "EN_ROUTE" ? (
+                        <Text style={styles.mutedText}>
+                          Tip: Move to En Route 30 minutes before the scheduled start to notify the customer.
+                        </Text>
+                      ) : booking.nextStatus === "COMPLETED" ? (
+                        <Text style={styles.mutedText}>
+                          Confirm all job details are finished before marking Completed.
+                        </Text>
+                      ) : null}
                       {booking.additionalWorkPending ? (
                         <Text style={styles.warnText}>Additional work is awaiting customer approval before advancing.</Text>
                       ) : null}
@@ -302,7 +402,7 @@ export function BookingDetailScreen({
                       <TouchableOpacity style={styles.outlineBtn} onPress={() => setMechModalOpen(true)} disabled={busy}>
                         <Ionicons name="person-outline" size={16} color={COLORS.teal} />
                         <Text style={styles.outlineText}>
-                          {booking.assignedMechanicName ? "Change Mechanic" : "Assign Mechanic"}
+                          {booking.assignedMechanicName ? "Change Technician" : "Assign Technician"}
                         </Text>
                       </TouchableOpacity>
                     ) : null}
@@ -426,7 +526,7 @@ export function BookingDetailScreen({
 
       <SelectModal
         visible={mechModalOpen}
-        title="Assign Mechanic"
+        title="Assign Technician"
         value={booking?.assignedMechanicId || ""}
         options={[
           { value: "", label: "Unassigned" },
@@ -434,6 +534,15 @@ export function BookingDetailScreen({
         ]}
         onSelect={handleAssign}
         onClose={() => setMechModalOpen(false)}
+      />
+
+      <InvoiceModal
+        visible={invoiceOpen}
+        loading={invoiceLoading}
+        error={invoiceErr}
+        invoice={invoiceData}
+        onClose={() => setInvoiceOpen(false)}
+        onRetry={() => void fetchInvoice(booking?.id ?? bookingId, false)}
       />
 
       <Modal visible={extraOpen} transparent animationType="fade" onRequestClose={() => setExtraOpen(false)}>
@@ -540,7 +649,7 @@ const styles = StyleSheet.create({
     borderBottomColor: COLORS.borderDark,
   },
   serviceTitle: { color: COLORS.white, fontSize: 18, fontWeight: "800", flex: 1 },
-  content: { padding: 16, gap: 14, paddingBottom: 40 },
+  content: { flexGrow: 1, padding: 16, gap: 14, paddingBottom: 40 },
   notice: { color: "#6ee7b7", fontSize: 13, fontWeight: "700" },
   error: { color: "#fca5a5", fontSize: 13 },
   warnText: { color: "#fcd34d", fontSize: 12.5, fontWeight: "600" },

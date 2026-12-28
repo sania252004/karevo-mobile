@@ -116,7 +116,14 @@ export function RegisterGarageScreen() {
   return (
     <View style={styles.screen}>
       <AppHeader />
-      <ScrollView style={styles.scroll} contentContainerStyle={styles.content}>
+      <ScrollView
+        style={styles.scroll}
+        contentContainerStyle={styles.content}
+        overScrollMode="never"
+        scrollEventThrottle={16}
+        showsVerticalScrollIndicator
+        keyboardShouldPersistTaps="handled"
+      >
         <Text style={styles.badge}>{label("partner_page.badge", "KAREVO GARAGE PARTNER PROGRAM")}</Text>
         <Text style={styles.title}>{label("partner_page.heading", "Grow Your Garage with Karevo.")}</Text>
         <Text style={styles.sub}>{label("partner_page.subheading", "Join the UAE's trusted automotive services marketplace and manage your workshop profile in one place.")}</Text>
@@ -214,7 +221,7 @@ export function RegisterGarageScreen() {
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: COLORS.navy },
   scroll: { flex: 1 },
-  content: { padding: 16, paddingBottom: 40 },
+  content: { flexGrow: 1, padding: 16, paddingBottom: 40 },
   badge: { color: COLORS.teal, fontSize: 11, fontWeight: "800", letterSpacing: 1, marginBottom: 8 },
   title: { color: COLORS.white, fontSize: 28, fontWeight: "800", marginBottom: 8 },
   sub: { color: COLORS.slate, fontSize: 14, lineHeight: 20, marginBottom: 16 },

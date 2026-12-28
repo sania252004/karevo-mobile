@@ -13,6 +13,7 @@ import type {
   GarageProfile,
   GarageRequest,
   HoursResponse,
+  InvoiceResponse,
   QuoteSubmission,
   ServiceCategory,
   SitePage,
@@ -157,8 +158,21 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ challengeId }),
     }),
-  garageLogout: (baseUrl: string, token: string) =>
-    requestJson<void>(baseUrl, "/api/mobile/garage/auth/logout", { method: "POST" }, token),
+  refreshGarageSession: (baseUrl: string, refreshToken: string) =>
+    requestJson<StaffTokenResponse>(baseUrl, "/api/mobile/garage/auth/refresh", {
+      method: "POST",
+      body: JSON.stringify({ refreshToken }),
+    }),
+  garageLogout: (baseUrl: string, token: string, refreshToken?: string | null) =>
+    requestJson<void>(
+      baseUrl,
+      "/api/mobile/garage/auth/logout",
+      {
+        method: "POST",
+        body: refreshToken ? JSON.stringify({ refreshToken }) : undefined,
+      },
+      token,
+    ),
   getStaffMe: (baseUrl: string, token: string) =>
     requestJson<StaffProfile>(baseUrl, "/api/v1/staff/me", undefined, token),
   changePassword: (baseUrl: string, token: string, currentPassword: string, newPassword: string) =>
@@ -183,6 +197,11 @@ export const api = {
     ),
   getSlaSummary: (baseUrl: string, token: string) =>
     requestJson<SlaSummary>(baseUrl, "/api/v1/garage/sla/summary", undefined, token),
+  getTimeSlots: (baseUrl: string, garageId: string) =>
+    requestJson<{ firstAvailable?: string | null }>(
+      baseUrl,
+      `/api/v1/providers/${encodeURIComponent(garageId)}/time-slots?days=7`,
+    ),
 
   // Quote requests (owner/manager only)
   getRequests: (baseUrl: string, token: string) =>
@@ -202,6 +221,13 @@ export const api = {
   },
   getBooking: (baseUrl: string, token: string, bookingId: string) =>
     requestJson<GarageBooking>(baseUrl, `/api/v1/garage/bookings/${encodeURIComponent(bookingId)}`, undefined, token),
+  getBookingInvoice: (baseUrl: string, token: string, bookingId: string) =>
+    requestJson<InvoiceResponse>(
+      baseUrl,
+      `/api/v1/garage/bookings/${encodeURIComponent(bookingId)}/invoice`,
+      undefined,
+      token,
+    ),
   acceptBooking: (baseUrl: string, token: string, bookingId: string) =>
     requestJson<GarageBooking>(
       baseUrl,

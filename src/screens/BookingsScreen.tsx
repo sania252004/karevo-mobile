@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   ActivityIndicator,
   FlatList,
+  Platform,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -33,7 +34,7 @@ export function statusColor(status: BookingStatus) {
 
 export function BookingsScreen({ onSelectBooking }: { onSelectBooking: (booking: GarageBooking) => void }) {
   const { apiBaseUrl } = useApp();
-  const { token, managesGarage, handleUnauthorized } = useGarageAuth();
+  const { token, managesGarage, viewingMember, handleUnauthorized } = useGarageAuth();
 
   const [statusFilter, setStatusFilter] = useState<FilterOption>("");
   const [bookings, setBookings] = useState<GarageBooking[]>([]);
@@ -72,13 +73,16 @@ export function BookingsScreen({ onSelectBooking }: { onSelectBooking: (booking:
     }, [load]),
   );
 
-  const visibleBookings = useMemo(
-    () =>
-      statusFilter === "UNASSIGNED"
-        ? bookings.filter((b) => !b.assignedMechanicId && b.status !== "COMPLETED" && b.status !== "CANCELLED")
-        : bookings,
-    [bookings, statusFilter],
-  );
+  const visibleBookings = useMemo(() => {
+    let list = bookings;
+    if (viewingMember?.role === "MECHANIC") {
+      list = list.filter((b) => b.assignedMechanicId === viewingMember.id);
+    }
+    if (statusFilter === "UNASSIGNED") {
+      list = list.filter((b) => !b.assignedMechanicId && b.status !== "COMPLETED" && b.status !== "CANCELLED");
+    }
+    return list;
+  }, [bookings, statusFilter, viewingMember]);
 
   const filterList = managesGarage ? FILTER_OPTIONS : FILTER_OPTIONS.filter((o) => o !== "UNASSIGNED");
 
@@ -91,11 +95,30 @@ export function BookingsScreen({ onSelectBooking }: { onSelectBooking: (booking:
     <View style={styles.screen}>
       <AppHeader />
       <View style={styles.headerBlock}>
-        <Text style={styles.title}>{managesGarage ? "Bookings" : "My Tasks"}</Text>
-        <Text style={styles.sub}>
-          {managesGarage ? "All jobs for your garage. Tap a job to assign a mechanic." : "Tasks assigned to you in this garage."}
+        <Text style={styles.title}>
+          {managesGarage
+            ? "Bookings"
+            : viewingMember?.role === "MECHANIC"
+              ? `${viewingMember.fullName}'s Tasks`
+              : "My Tasks"}
         </Text>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterRow}>
+        <Text style={styles.sub}>
+          {managesGarage
+            ? "All jobs for your garage. Tap a job to assign a technician."
+            : viewingMember?.role === "MECHANIC"
+              ? `Viewing jobs assigned to ${viewingMember.fullName}.`
+              : "Tasks assigned to you in this garage."}
+        </Text>
+        <ScrollView
+          horizontal
+          style={styles.filterScroll}
+          nestedScrollEnabled
+          showsHorizontalScrollIndicator={Platform.OS === "web"}
+          keyboardShouldPersistTaps="handled"
+          overScrollMode="never"
+          scrollEventThrottle={16}
+          contentContainerStyle={styles.filterRow}
+        >
           {filterList.map((opt) => {
             const active = statusFilter === opt;
             return (
@@ -124,10 +147,24 @@ export function BookingsScreen({ onSelectBooking }: { onSelectBooking: (booking:
         </View>
       ) : (
         <FlatList
+          style={styles.flatList}
           data={visibleBookings}
           keyExtractor={(item) => item.id}
           contentContainerStyle={styles.list}
-          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={COLORS.teal} />}
+          overScrollMode="never"
+          scrollEventThrottle={16}
+          showsVerticalScrollIndicator
+          keyboardShouldPersistTaps="handled"
+          removeClippedSubviews={false}
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={onRefresh}
+              tintColor={COLORS.teal}
+              colors={[COLORS.teal]}
+              progressBackgroundColor={COLORS.navy2}
+            />
+          }
           ListEmptyComponent={
             <View style={styles.emptyBox}>
               <Ionicons name="calendar-outline" size={40} color={COLORS.slate} />
@@ -181,6 +218,7 @@ const styles = StyleSheet.create({
   headerBlock: { paddingHorizontal: 16, paddingTop: 14, paddingBottom: 8 },
   title: { color: COLORS.white, fontSize: 22, fontWeight: "800" },
   sub: { color: COLORS.slate, fontSize: 13, marginTop: 2 },
+  filterScroll: { flexGrow: 0 },
   filterRow: { gap: 8, paddingTop: 12, paddingBottom: 4 },
   chip: {
     borderWidth: 1,
@@ -193,7 +231,8 @@ const styles = StyleSheet.create({
   chipActive: { backgroundColor: COLORS.teal, borderColor: COLORS.teal },
   chipText: { color: COLORS.slate, fontSize: 12, fontWeight: "700" },
   chipTextActive: { color: COLORS.navy },
-  list: { padding: 16, paddingTop: 8, gap: 12, paddingBottom: 32 },
+  flatList: { flex: 1 },
+  list: { flexGrow: 1, padding: 16, paddingTop: 8, gap: 12, paddingBottom: 32 },
   card: {
     backgroundColor: COLORS.navy2,
     borderRadius: 16,

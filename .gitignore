@@ -13,6 +13,8 @@ expo-env.d.ts
 .env.local
 .env.*.local
 auth-proxy/.env
+auth-proxy/.sessions.json
+auth-proxy/.session-key
 
 # Native / build artifacts
 *.orig.*

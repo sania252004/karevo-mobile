@@ -91,10 +91,10 @@ export const ROLE_META: Record<
 > = {
   GARAGE_OWNER: {
     code: "GARAGE_OWNER",
-    label: "Owner",
-    badge: "OWNER",
-    title: "Owner Sign In",
-    subtitle: "Full workshop control — manage managers, mechanics, bookings, quotes, and hours.",
+    label: "Partner",
+    badge: "PARTNER",
+    title: "Partner Sign In",
+    subtitle: "Full workshop control — manage managers, technicians, bookings, quotes, and hours.",
     placeholder: "garage@karevo.ae",
   },
   GARAGE_MANAGER: {
@@ -102,16 +102,16 @@ export const ROLE_META: Record<
     label: "Manager",
     badge: "MANAGER",
     title: "Manager Sign In",
-    subtitle: "Manage mechanics, bookings, quotes, and hours.",
+    subtitle: "Manage technicians, bookings, quotes, and hours.",
     placeholder: "manager@yourgarage.ae",
   },
   MECHANIC: {
     code: "MECHANIC",
-    label: "Mechanic",
-    badge: "MECHANIC",
-    title: "Mechanic Sign In",
+    label: "Technician",
+    badge: "TECHNICIAN",
+    title: "Technician Sign In",
     subtitle: "Work on assigned jobs, update status, propose extra work, and chat with customers.",
-    placeholder: "mechanic@yourgarage.ae",
+    placeholder: "technician@yourgarage.ae",
   },
 };
 
@@ -135,6 +135,7 @@ export interface StaffTokenResponse {
   otpRequired?: false;
   accessToken: string;
   expiresIn: number;
+  refreshToken?: string;
   mustChangePassword: boolean;
   user?: StaffProfile;
 }
@@ -362,4 +363,72 @@ export interface ChatMessage {
   text?: string | null;
   mediaUrl?: string | null;
   createdAt: string;
+}
+
+export interface InvoiceLine {
+  description: string;
+  amount: number;
+}
+
+export interface InvoiceIssuerBlock {
+  legalName?: string | null;
+  trn?: string | null;
+  address?: string | null;
+  phone?: string | null;
+  email?: string | null;
+  provisional?: boolean;
+}
+
+export interface InvoicePlatformBlock {
+  name?: string | null;
+  legalName?: string | null;
+  address?: string | null;
+  phone?: string | null;
+  email?: string | null;
+  trn?: string | null;
+}
+
+export interface InvoiceCustomer {
+  name?: string | null;
+  mobile?: string | null;
+  email?: string | null;
+}
+
+export interface InvoiceVehicle {
+  label?: string | null;
+  plate?: string | null;
+  vin?: string | null;
+}
+
+export interface PaymentResponse {
+  id: string;
+  purpose: "DEPOSIT" | "BALANCE" | string;
+  method: "CARD" | "APPLE_PAY" | string;
+  status: string;
+  amount: number;
+  currency?: string;
+  gatewayReference?: string | null;
+  createdAt?: string | null;
+}
+
+export interface InvoiceResponse {
+  invoiceNumber?: string | null;
+  bookingReference?: string | null;
+  providerName?: string | null;
+  currency?: string;
+  lines?: InvoiceLine[];
+  subtotal: number;
+  vatPercent?: number;
+  vatAmount: number;
+  total: number;
+  depositRequired?: number;
+  paid: number;
+  balanceDue: number;
+  payments?: PaymentResponse[];
+  issuedAt?: string | null;
+  status?: BookingStatus;
+  issuer?: InvoiceIssuerBlock | null;
+  platform?: InvoicePlatformBlock | null;
+  customer?: InvoiceCustomer | null;
+  vehicle?: InvoiceVehicle | null;
 }

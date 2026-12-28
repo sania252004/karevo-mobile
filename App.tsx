@@ -11,8 +11,9 @@ import { AppProvider } from "./src/context/AppContext";
 import { GarageAuthProvider, useGarageAuth } from "./src/context/GarageAuthContext";
 import { BookingDetailScreen } from "./src/screens/BookingDetailScreen";
 import { BookingsScreen } from "./src/screens/BookingsScreen";
+import { ForcePasswordChangeScreen } from "./src/screens/ForcePasswordChangeScreen";
 import { GarageLoginScreen } from "./src/screens/GarageLoginScreen";
-import { HoursScreen } from "./src/screens/HoursScreen";
+import { MyAccountScreen } from "./src/screens/MyAccountScreen";
 import { MyGarageScreen } from "./src/screens/MyGarageScreen";
 import { RegisterGarageScreen } from "./src/screens/RegisterGarageScreen";
 import { RequestsScreen } from "./src/screens/RequestsScreen";
@@ -62,7 +63,7 @@ const TAB_BAR_STYLE = {
 };
 
 function RootNavigator() {
-  const { status, managesGarage } = useGarageAuth();
+  const { status, managesGarage, user } = useGarageAuth();
 
   if (status === "loading") {
     return (
@@ -70,6 +71,10 @@ function RootNavigator() {
         <ActivityIndicator color={COLORS.teal} size="large" />
       </View>
     );
+  }
+
+  if (status === "ready" && user?.mustChangePassword) {
+    return <ForcePasswordChangeScreen />;
   }
 
   if (status === "signedOut") {
@@ -93,7 +98,7 @@ function RootNavigator() {
         <Tab.Screen name="SignIn" options={{ tabBarLabel: "Sign In" }}>
           {({ navigation }) => <GarageLoginScreen onOpenRegister={() => navigation.navigate("Register")} />}
         </Tab.Screen>
-        <Tab.Screen name="Register" component={RegisterGarageScreen} options={{ tabBarLabel: "Register Garage" }} />
+        <Tab.Screen name="Register" component={RegisterGarageScreen} options={{ tabBarLabel: "Register as Partner" }} />
       </Tab.Navigator>
     );
   }
@@ -111,8 +116,8 @@ function RootNavigator() {
           if (route.name === "Garage") name = focused ? "construct" : "construct-outline";
           if (route.name === "Bookings") name = focused ? "calendar" : "calendar-outline";
           if (route.name === "Requests") name = focused ? "document-text" : "document-text-outline";
+          if (route.name === "MyAccount") name = focused ? "person-circle" : "person-circle-outline";
           if (route.name === "Team") name = focused ? "people" : "people-outline";
-          if (route.name === "Hours") name = focused ? "time" : "time-outline";
           return <Ionicons name={name} size={size} color={color} />;
         },
       })}
@@ -125,7 +130,7 @@ function RootNavigator() {
       {managesGarage ? (
         <Tab.Screen name="Team" component={TeamScreen} options={{ tabBarLabel: "Team" }} />
       ) : null}
-      <Tab.Screen name="Hours" component={HoursScreen} options={{ tabBarLabel: "Hours" }} />
+      <Tab.Screen name="MyAccount" component={MyAccountScreen} options={{ tabBarLabel: "My Account" }} />
     </Tab.Navigator>
   );
 }
